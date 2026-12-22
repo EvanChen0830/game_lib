@@ -5,26 +5,26 @@ from collections.abc import Callable, Sequence
 import torch
 
 from game_lib.agent.tabular import TabularAgent
+from game_lib.cfr import formulas
+from game_lib.cfr.formulas import Accumulate
 from game_lib.cfr.matching import regret_matching
 from game_lib.cfr.tree import GameTree
 from game_lib.core.arena import Arena
 from game_lib.core.base_agent import BaseAgent
 from game_lib.core.base_method import BaseMethod, Batch, Metrics
 
-Accumulate = Callable[[torch.Tensor, torch.Tensor, int], torch.Tensor]
-
 
 class TabularCFR(BaseMethod):
     """CFR on a game small enough to write out.
 
     The variants of CFR differ in three formulas, which are the arguments; a
-    subclass is a set of formulas with a name.
+    subclass is a set of formulas with a name (``cfr/formulas.py``).
 
     Args:
         tree: The game.
         accumulate: ``(total, new, round) -> total``: how regrets add up.
         weight: ``round -> weight`` of that round's strategy in the average.
-        preview: ``(total, new) -> regrets`` that the next strategy is matched to.
+        preview: ``(total, new, round) -> regrets`` that the next strategy is matched to.
     """
 
     def __init__(
@@ -32,7 +32,7 @@ class TabularCFR(BaseMethod):
         tree: GameTree,
         accumulate: Accumulate = lambda total, new, t: total + new,
         weight: Callable[[int], float] = lambda t: 1.0,
-        preview: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = lambda total, new: total,
+        preview: Accumulate = lambda total, new, t: total,
     ) -> None:
         self.tree, self.accumulate, self.weight, self.preview = tree, accumulate, weight, preview
         self.round = 0
@@ -62,7 +62,7 @@ class TabularCFR(BaseMethod):
 
     def acting(self) -> TabularAgent:
         """Regret matching on the totals."""
-        regret = self.preview(self.regret, self.latest)
+        regret = self.preview(self.regret, self.latest, self.round)
         return self.tree.agent(regret_matching(self.tree.space, regret, self.tree.legal))
 
     def result(self) -> TabularAgent:
@@ -83,52 +83,44 @@ class TabularCFR(BaseMethod):
 
 
 class CFRPlus(TabularCFR):
-    """Forgets negative totals and weights strategies by round (Tammelin 2014)."""
+    """CFR+; see ``formulas.plus``."""
 
     def __init__(self, tree: GameTree) -> None:
-        super().__init__(
-            tree,
-            accumulate=lambda total, new, t: (total + new).clamp(min=0),
-            weight=lambda t: t,
-        )
+        super().__init__(tree, **formulas.plus())
 
 
 class LinearCFR(TabularCFR):
-    """Weights regrets and strategies by round (Brown and Sandholm 2019)."""
+    """Linear CFR; see ``formulas.linear``."""
 
     def __init__(self, tree: GameTree) -> None:
-        super().__init__(
-            tree, accumulate=lambda total, new, t: total + t * new, weight=lambda t: t
-        )
+        super().__init__(tree, **formulas.linear())
 
 
 class DiscountedCFR(TabularCFR):
-    """Discounts old regrets, positive and negative ones differently (Brown and Sandholm 2019).
-
-    Args:
-        tree: The game.
-        alpha: Positive totals are multiplied by ``t^alpha / (t^alpha + 1)``.
-        beta: The same for negative totals.
-        gamma: Strategies are weighted by ``t^gamma``.
-    """
+    """DCFR; see ``formulas.discounted``."""
 
     def __init__(
         self, tree: GameTree, alpha: float = 1.5, beta: float = 0.0, gamma: float = 2.0
     ) -> None:
-        def accumulate(total: torch.Tensor, new: torch.Tensor, t: int) -> torch.Tensor:
-            keep = lambda power: (t - 1) ** power / ((t - 1) ** power + 1)
-            return torch.where(total > 0, total * keep(alpha), total * keep(beta)) + new
-
-        super().__init__(tree, accumulate, weight=lambda t: t**gamma)
+        super().__init__(tree, **formulas.discounted(alpha, beta, gamma))
 
 
 class PredictiveCFRPlus(TabularCFR):
-    """CFR+ that expects the last regrets to come once more (Farina et al. 2021)."""
+    """PCFR+; see ``formulas.predictive_plus``."""
 
     def __init__(self, tree: GameTree) -> None:
-        super().__init__(
-            tree,
-            accumulate=lambda total, new, t: (total + new).clamp(min=0),
-            weight=lambda t: t**2,
-            preview=lambda total, new: total + new,
-        )
+        super().__init__(tree, **formulas.predictive_plus())
+
+
+class DiscountedCFRPlus(TabularCFR):
+    """DCFR+; see ``formulas.discounted_plus``."""
+
+    def __init__(self, tree: GameTree, alpha: float = 1.5, gamma: float = 4.0) -> None:
+        super().__init__(tree, **formulas.discounted_plus(alpha, gamma))
+
+
+class PredictiveDiscountedCFRPlus(TabularCFR):
+    """PDCFR+; see ``formulas.predictive_discounted_plus``."""
+
+    def __init__(self, tree: GameTree, alpha: float = 2.3, gamma: float = 5.0) -> None:
+        super().__init__(tree, **formulas.predictive_discounted_plus(alpha, gamma))

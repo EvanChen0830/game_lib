@@ -2,27 +2,13 @@
 
 import pytest
 import torch
+from exact import random_strategy, summed
 
-from game_lib.agent import fingerprint
 from game_lib.cfr import DeepCFR, ExternalSampling, GameTree, OnlineMirrorDescent, Rollout
 from game_lib.core import Arena, Discrete
 from game_lib.model import MLP
 from game_lib.simulator import KuhnPoker, LeducPoker, OneShotGame
 from game_lib.trainer import Role, Trainer
-
-
-def random_strategy(tree, seed):
-    generator = torch.Generator().manual_seed(seed)
-    outputs = torch.randn(tree.legal.shape, generator=generator).double()
-    return tree.space.distribution(outputs, tree.legal)
-
-
-def summed(tree, batch, games):
-    """Mean over games of the regrets that fell into each information set, and its error."""
-    place = torch.searchsorted(tree.keys, fingerprint(batch["observation"]))
-    total = torch.zeros_like(tree.uniform()).index_add_(0, place, batch["regret"].double())
-    square = torch.zeros_like(total).index_add_(0, place, batch["regret"].double() ** 2)
-    return total / games, square.sqrt() / games
 
 
 @pytest.mark.parametrize("game", [KuhnPoker(), LeducPoker()], ids=["kuhn", "leduc"])

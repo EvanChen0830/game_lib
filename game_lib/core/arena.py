@@ -7,7 +7,7 @@ import torch
 
 from game_lib.core.base_agent import BaseAgent
 from game_lib.core.base_simulator import BaseSimulator
-from game_lib.core.random import ACTION, MEMORY, stream
+from game_lib.core.random import ACTION, MEMORY, TOGETHER, stream
 from game_lib.core.state import State
 
 Utility = Callable[[torch.Tensor, State, State], torch.Tensor]
@@ -121,9 +121,10 @@ class Arena:
             seed: Seed of the batch.
         """
         state = self.simulator.reset(games, seed, self.device)
+        names = [TOGETHER if a.together else MEMORY + 16 * s for s, a in enumerate(agents)]
         memory = [
-            agent.begin(stream(state.seed, state.clock, MEMORY + 16 * seat))
-            for seat, agent in enumerate(agents)
+            agent.begin(stream(state.seed, state.clock, name))
+            for agent, name in zip(agents, names, strict=True)
         ]
         return Table(state, memory)
 

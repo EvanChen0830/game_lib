@@ -46,9 +46,9 @@ class EventPoolModel(BaseModel):
         self.weights = nn.Parameter(weights / weights.sum(0))
         self.rest = MLP(inputs - events * features + channels * pools, outputs, width, depth)
 
-    def prepare(self, observation: torch.Tensor, target: torch.Tensor | None = None) -> None:
+    def prepare(self, observation: torch.Tensor, *targets: object, **more: object) -> None:
         """Measures scales; a feature has the same scale for every event in the history."""
-        super().prepare(observation, target)
+        super().prepare(observation, *targets, **more)
         past = observation[:, self.start : self.end].float().reshape(-1, self.features)
         spread = past.std(0, correction=0)
         self.centre[self.start : self.end] = 0

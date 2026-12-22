@@ -53,6 +53,14 @@ class BaseMethod(ABC):
         """The policy to use after training. Default: the newest; for CFR it is the average."""
         return self.acting()
 
+    def rounds(self) -> BaseAgent:
+        """The policies of all rounds as a mixture that all seats draw from together.
+
+        That joint play is what learning without regret converges to (a coarse correlated
+        equilibrium), with any number of players and any payoffs.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not keep the policies of its rounds")
+
     @abstractmethod
     def state_dict(self) -> dict:
         """Everything needed to go on as if training had not stopped."""
@@ -86,6 +94,10 @@ class Frozen(BaseMethod):
 
     def acting(self) -> BaseAgent:
         """The fixed agent."""
+        return self.agent
+
+    def rounds(self) -> BaseAgent:
+        """The fixed agent, which was the same in every round."""
         return self.agent
 
     def state_dict(self) -> dict:

@@ -100,9 +100,19 @@ class BaseTrainer:
             agents |= dict.fromkeys(role.seats, choose(role))
         return [agents[seat] for seat in range(len(agents))]
 
-    def agents(self) -> list[BaseAgent]:
-        """The trained agent of every seat."""
-        return self._seat(lambda role: role.method.result())
+    def agents(self, play: str = "average") -> list[BaseAgent]:
+        """The trained agent of every seat.
+
+        Args:
+            play: ``"average"``: the result of every method; ``"newest"``: its newest policy;
+                ``"together"``: all rounds, with one round per game for all seats.
+        """
+        choose = {
+            "average": lambda role: role.method.result(),
+            "newest": lambda role: role.method.acting(),
+            "together": lambda role: role.method.rounds(),
+        }
+        return self._seat(choose[play])
 
     def learn(self, name: str) -> dict[str, float]:
         """Gives one role one turn of learning."""
@@ -118,8 +128,9 @@ class BaseTrainer:
 
     def evaluate(self) -> dict[str, float]:
         """Runs all evaluators on the trained agents, always on the same test games."""
-        agents, seed = self.agents(), derive(self.seed, 2)
-        results = [e.evaluate(self.arena, agents, seed) for e in self.evaluators]
+        agents = {play: self.agents(play) for play in {e.play for e in self.evaluators}}
+        seed = derive(self.seed, 2)
+        results = [e.evaluate(self.arena, agents[e.play], seed) for e in self.evaluators]
         return {key: value for result in results for key, value in result.items()}
 
     def fit(self, rounds: int, resume: bool = False) -> dict[str, float]:

@@ -9,7 +9,8 @@ numbers in C++.
 
 import torch
 
-GAME, ACTION, MEMORY, EXPLORE = 1, 2, 3, 4  # streams: nature, players, private memory, sampling
+# Streams: nature, players, private memory (one per seat, 16 apart), sampling, shared memory.
+GAME, ACTION, MEMORY, EXPLORE, TOGETHER = 1, 2, 3, 4, 5
 
 _MASK = (1 << 64) - 1
 _GOLDEN, _FIRST, _SECOND = 0x9E3779B97F4A7C15, 0xBF58476D1CE4E5B9, 0x94D049BB133111EB

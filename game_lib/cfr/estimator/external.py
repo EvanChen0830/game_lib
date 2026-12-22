@@ -56,6 +56,7 @@ class ExternalSampling(BaseEstimator):
                 "observation": decision.observation[mine, seat],
                 "legal": legal[mine],
                 "regret": regrets(space, values, policy, legal)[mine],
+                "weight": torch.ones(int(mine.sum()), device=total.device),
             })
         batch = {name: torch.cat([part[name] for part in samples]) for name in samples[0]}
         return batch, {"branches": branches}

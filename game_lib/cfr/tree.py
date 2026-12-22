@@ -218,76 +218,93 @@ class GameTree:
 
     # ---------- exact calculations ----------
 
-    def _reach(self, strategy: torch.Tensor) -> list[torch.Tensor]:
-        """Per layer, how likely each seat (columns 0..P-1) and nature (P) are to play to a node."""
-        reach = [torch.ones(1, self.players + 1, dtype=torch.float64)]
+    def _reach(self, strategies: torch.Tensor) -> list[torch.Tensor]:
+        """How likely every seat and nature are to play to each node.
+
+        Args:
+            strategies: ``T`` strategy tables, shape ``[T, I, size]``.
+
+        Returns:
+            Per layer, shape ``[T, M, P + 1]``; nature is the last column.
+        """
+        reach = [torch.ones(len(strategies), 1, self.players + 1, dtype=torch.float64)]
         for above, layer in zip(self.layers, self.layers[1:], strict=False):
-            here = reach[-1][layer.parent]
-            here[:, -1] *= layer.chance
+            here = reach[-1][:, layer.parent]
+            here[..., -1] *= layer.chance
             chosen = (layer.action >= 0).nonzero()[:, 0]
             parent = layer.parent[chosen]
-            step = strategy[above.infoset[parent], layer.action[chosen]]
-            here[chosen, above.player[parent]] *= step
+            step = strategies[:, above.infoset[parent], layer.action[chosen]]
+            here[:, chosen, above.player[parent]] *= step
             reach.append(here)
         return reach
 
     def own_reach(self, strategy: torch.Tensor) -> torch.Tensor:
         """How likely the owner of each information set is to play towards it, shape ``[I]``."""
         result = torch.zeros(len(self.keys), dtype=torch.float64)
-        for layer, reach in zip(self.layers, self._reach(strategy), strict=True):
+        for layer, reach in zip(self.layers, self._reach(strategy[None]), strict=True):
             nodes = (layer.player >= 0).nonzero()[:, 0]
-            result[layer.infoset[nodes]] = reach[nodes, layer.player[nodes]]
+            result[layer.infoset[nodes]] = reach[0, nodes, layer.player[nodes]]
         return result
 
     def _backward(
-        self, strategy: torch.Tensor, respond: int | None = None
+        self, strategies: torch.Tensor, shares: torch.Tensor, respond: int | None = None
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Values from the leaves up.
 
         Args:
-            strategy: Strategy table.
-            respond: Seat that plays its best response instead of ``strategy``.
+            strategies: ``T`` strategy tables, one of which all seats play together; shape
+                ``[T, I, size]``.
+            shares: How often each table is played, shape ``[T]``.
+            respond: Seat that plays its best response instead. It does not know which table
+                the others play.
 
         Returns:
             The value of the game to every seat ``[P]``, and for every information set and
             option the counterfactual value ``[I, size]``: summed over the nodes of the set,
             each weighted by how likely nature and the others are to play there.
         """
-        reach = self._reach(strategy)
-        options = torch.zeros_like(strategy)
-        value = torch.zeros(len(self.layers[-1].parent), self.players, dtype=torch.float64)
+        reach, rounds = self._reach(strategies), len(strategies)
+        options = torch.zeros_like(strategies[0])
+        last = len(self.layers[-1].parent)
+        value = torch.zeros(rounds, last, self.players, dtype=torch.float64)
         for depth in range(len(self.layers) - 1, 0, -1):
             layer, above = self.layers[depth], self.layers[depth - 1]
-            total = value + layer.reward  # [M, P]
+            total = value + layer.reward  # [T, M, P]
             chosen = (layer.action >= 0).nonzero()[:, 0]
             parent, action = layer.parent[chosen], layer.action[chosen]
             infoset, player = above.infoset[parent], above.player[parent]
-            others = reach[depth - 1][parent]
-            others[torch.arange(len(parent)), player] = 1.0
-            worth = others.prod(-1) * total[chosen, player]
-            options.index_put_((infoset, action), worth, accumulate=True)
-            play = strategy
+            others = reach[depth - 1][:, parent]
+            others[:, torch.arange(len(parent)), player] = 1.0
+            worth = others.prod(-1) * total[:, chosen, player]  # [T, K]
+            options.index_put_((infoset, action), shares @ worth, accumulate=True)
+            play = strategies
             if respond is not None:
                 best = self.space.greedy(options, self.legal)
-                play = torch.where((self.owner == respond)[:, None], best, strategy)
-            chance = layer.chance.clone()
-            chance[chosen] *= play[infoset, action]
-            value = torch.zeros(len(above.parent), self.players, dtype=torch.float64)
-            value.index_add_(0, layer.parent, chance[:, None] * total)
-        return value[0], options
+                play = torch.where((self.owner == respond)[:, None], best, strategies)
+            chance = layer.chance.repeat(rounds, 1)
+            chance[:, chosen] *= play[:, infoset, action]
+            value = torch.zeros(rounds, len(above.parent), self.players, dtype=torch.float64)
+            value.index_add_(1, layer.parent, chance[..., None] * total)
+        return shares @ value[:, 0], options
+
+    def _alone(
+        self, strategy: torch.Tensor, respond: int | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """``_backward`` for a single strategy table."""
+        return self._backward(strategy[None], torch.ones(1, dtype=torch.float64), respond)
 
     def values(self, strategy: torch.Tensor) -> torch.Tensor:
         """What the game is worth to every seat, shape ``[P]``."""
-        return self._backward(strategy)[0]
+        return self._alone(strategy)[0]
 
     def regrets(self, strategy: torch.Tensor) -> torch.Tensor:
         """Counterfactual regret of not having played each option, shape ``[I, size]``."""
-        options = self._backward(strategy)[1]
+        options = self._alone(strategy)[1]
         return (options - (options * strategy).sum(-1, keepdim=True)) * self.legal
 
     def best_response(self, strategy: torch.Tensor, seat: int) -> float:
         """What ``seat`` can get at most while the others play ``strategy``."""
-        return float(self._backward(strategy, respond=seat)[0][seat])
+        return float(self._alone(strategy, respond=seat)[0][seat])
 
     def nash_conv(self, strategy: torch.Tensor) -> float:
         """Sum over the seats of what each could gain by changing alone; 0 in an equilibrium."""
@@ -296,3 +313,22 @@ class GameTree:
             self.best_response(strategy, seat) - float(values[seat])
             for seat in range(self.players)
         )
+
+    def cce_gaps(self, strategies: Sequence[torch.Tensor], weights: Sequence[float]) -> list[float]:
+        """What each seat could gain by leaving a common plan before it knows the plan's draw.
+
+        One of the strategy tables is drawn and all seats play it. If nobody gains by
+        committing to a strategy of its own instead, that is a coarse correlated equilibrium,
+        which is what the rounds of CFR converge to with any number of players.
+
+        Args:
+            strategies: Strategy tables, e.g. one per round.
+            weights: How often each is drawn; need not add up to 1.
+        """
+        shares = torch.tensor(weights, dtype=torch.float64)
+        shares, tables = shares / shares.sum(), torch.stack(list(strategies))
+        values = self._backward(tables, shares)[0]
+        return [
+            float(self._backward(tables, shares, respond=seat)[0][seat] - values[seat])
+            for seat in range(self.players)
+        ]

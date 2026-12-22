@@ -20,6 +20,10 @@ class Rollout(BaseEstimator):
     option and not the noise. Only one step is branched, which keeps long games
     affordable.
 
+    A decision is met as often as the learner itself plays there, and the
+    weights do not correct for it: in long games the correction would be larger
+    than the regrets.
+
     Args:
         share: Chance that a decision on the way is measured.
         horizon: Steps each copy is played. ``None``: to the end, or until ``until``.
@@ -103,6 +107,7 @@ class Rollout(BaseEstimator):
             "observation": decision.observation[:, seat],
             "legal": legal,
             "regret": stacked.mean(1),
+            "weight": torch.ones(len(legal), device=legal.device),
             "each": stacked,
         }
 

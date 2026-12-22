@@ -8,7 +8,14 @@ from game_lib.core.base_agent import BaseAgent
 
 
 class BaseEvaluator(ABC):
-    """Measures a group of agents."""
+    """Measures a group of agents.
+
+    Attributes:
+        play: Which policies a trainer hands over: ``"average"`` (``BaseMethod.result``),
+            ``"newest"`` (``acting``) or ``"together"`` (``rounds``).
+    """
+
+    play: str = "average"
 
     @abstractmethod
     def evaluate(self, arena: Arena, agents: Sequence[BaseAgent], seed: int) -> dict[str, float]:

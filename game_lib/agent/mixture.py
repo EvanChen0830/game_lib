@@ -20,10 +20,14 @@ class MixtureAgent(BaseAgent):
     Args:
         members: Agents to draw from; they may be mixtures themselves.
         weights: How often each is drawn; need not add up to 1.
+        together: Whether mixtures in different seats draw the same number, and so the same
+            member if their weights are equal.
     """
 
-    def __init__(self, members: Sequence[BaseAgent], weights: Sequence[float]) -> None:
-        self.members = list(members)
+    def __init__(
+        self, members: Sequence[BaseAgent], weights: Sequence[float], together: bool = False
+    ) -> None:
+        self.members, self.together = list(members), together
         self.weights = torch.tensor(weights, dtype=torch.float64)
 
     def begin(self, draw: Draw) -> State:
@@ -71,6 +75,7 @@ class ExploringAgent(BaseAgent):
 
     def __init__(self, agent: BaseAgent, space: Discrete, share: float) -> None:
         self.agent, self.space, self.share = agent, space, share
+        self.together = agent.together
 
     def begin(self, draw: Draw) -> State:
         """Starts the memory of the inner agent."""

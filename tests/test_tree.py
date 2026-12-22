@@ -9,9 +9,11 @@ from game_lib.agent import MixtureAgent, RuleAgent
 from game_lib.cfr import (
     CFRPlus,
     DiscountedCFR,
+    DiscountedCFRPlus,
     GameTree,
     LinearCFR,
     PredictiveCFRPlus,
+    PredictiveDiscountedCFRPlus,
     TabularCFR,
 )
 from game_lib.core import Arena, Discrete
@@ -69,6 +71,8 @@ def test_best_response_equals_trying_every_pure_strategy(kuhn):
         (LinearCFR, 0.005),
         (DiscountedCFR, 0.005),
         (PredictiveCFRPlus, 0.001),
+        (DiscountedCFRPlus, 0.005),
+        (PredictiveDiscountedCFRPlus, 0.001),
     ],
 )
 def test_every_cfr_solves_kuhn(kuhn, method, limit):

@@ -147,7 +147,7 @@ class PPO(BaseMethod):
         generator = torch.Generator().manual_seed(derive(seed, 1))
         if self.round == 1:
             self.model.prepare(batch["observation"].to(self.device))
-            self.critic.prepare(batch["critic_input"].to(self.device), batch["target"])
+            self.critic.prepare(batch["critic_input"].to(self.device), batch["target"][:, None])
         advantage = batch["advantage"]
         spread = advantage.std(correction=0).clamp(min=1e-6)
         self.storage.clear()
@@ -169,8 +169,7 @@ class PPO(BaseMethod):
         gain = ratio * rows["advantage"]
         capped = ratio.clamp(1 - self.clip, 1 + self.clip) * rows["advantage"]
         policy_loss = -torch.minimum(gain, capped).mean()
-        error = self.critic(rows["critic_input"].float())[:, 0] - rows["target"]
-        critic_loss = (error / self.critic.scale).square().mean()
+        critic_loss = self.critic.loss(rows["critic_input"].float(), rows["target"][:, None]).mean()
         entropy = self.space.entropy(policy).mean()
         self.optimizer.zero_grad()
         (policy_loss + 0.5 * critic_loss - self.entropy * entropy).backward()

@@ -13,7 +13,13 @@ class BaseAgent(ABC):
 
     Rules, networks, tables and mixtures of them are all agents, so any of them
     can play against any other.
+
+    Attributes:
+        together: Whether ``begin`` gets the same random numbers in every seat. Mixtures that
+            draw together play the same round of training together.
     """
+
+    together: bool = False
 
     @abstractmethod
     def policy(
