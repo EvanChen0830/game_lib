@@ -5,10 +5,13 @@ One environment interface for counterfactual regret minimisation (CFR) and multi
 ```bash
 uv sync
 uv run python examples/kuhn_cfr.py       # solves Kuhn poker exactly, also with a CFR variant made of lambdas
+uv run python examples/sampled_cfr.py    # MCCFR, Deep CFR, DREAM and ESCHER on Kuhn poker
 uv run python examples/fishery.py        # CFR and PPO learn in one shared fishery; one lambda changes what they want
 uv run python examples/league.py         # a league of opponents, a schedule, evaluation, checkpoints
 uv run pytest
 ```
+
+`Instruction.md` specifies every interface, shape and class; `skills/game-lib/SKILL.md` is a short guide for coding agents.
 
 ## Why CFR and RL can share it
 
@@ -22,16 +25,37 @@ uv run pytest
 |---|---|---|
 | `core/` | All interfaces, `State`, `Discrete`/`Box`, `Arena` (lets agents play) | |
 | `simulator/` | `KuhnPoker` `LeducPoker` `OneShotGame` `Pursuit` `Fishery` `NativeSimulator` (C++) | `BaseSimulator`, `BaseTreeSimulator` |
-| `model/` | `MLP` `EventPoolModel` | `BaseModel` |
+| `model/` | `MLP` `EventPoolModel` `TwoHotModel` (for targets with rare huge values) | `BaseModel` |
 | `agent/` | `RuleAgent` `UniformAgent` `NetworkAgent` `TabularAgent` `MixtureAgent` `ExploringAgent` | `BaseAgent` |
-| `cfr/` | `TabularCFR` `CFRPlus` `LinearCFR` `DiscountedCFR` `PredictiveCFRPlus` `DeepCFR` `OnlineMirrorDescent`; `GameTree`; `ExternalSampling` `Rollout` | `BaseMethod`, `BaseEstimator` |
+| `cfr/` | Regret minimisation, exact, with tables and with networks; see the next section | `BaseMethod`, `BaseEstimator`, `BaseValue` |
 | `marl/` | `PPO` `MAPPO` | `BaseMethod` |
 | `trainer/` | `Trainer` `Role` `Frozen` `LeagueTrainer` | `BaseTrainer` |
 | `storage/` | `AppendStorage` `RingStorage` `ReservoirStorage`; `RunFolder` (config, log, checkpoints) | `BaseStorage` |
-| `evaluator/` | `PayoffEvaluator` `NashConvEvaluator` `BestResponseEvaluator` | `BaseEvaluator` |
+| `evaluator/` | `PayoffEvaluator` `NashConvEvaluator` `CCEEvaluator` `BestResponseEvaluator` `ProgressEvaluator` `CrossPlayEvaluator` | `BaseEvaluator` |
 | `render/` | `record` `TextRenderer` `HtmlRenderer` | `BaseRenderer` |
 
 Tensors have the same shapes everywhere, for `N` games and `P` seats: observations `[N, P, D]`, actions `[N, P, dims]`, rewards `[N, P]`.
+
+## The CFR family
+
+| Game | Method |
+|---|---|
+| Small enough to write out (`GameTree`) | `TabularCFR` `CFRPlus` `LinearCFR` `DiscountedCFR` `PredictiveCFRPlus` `DiscountedCFRPlus` `PredictiveDiscountedCFRPlus` |
+| A table of the situations that come up fits | `MonteCarloCFR` (MCCFR; VR-MCCFR with a `TabularValue` baseline) |
+| Too many situations for a table | `DeepCFR` (averages by keeping all versions, or with `policy_fn` by a second network), `OnlineMirrorDescent` |
+| The same, each game played only once | `DREAM`, `ESCHER`, `DeepDiscountedCFRPlus` (VR-DeepDCFR+, and VR-DeepPDCFR+ with `predictive=True`) |
+
+The sampling methods get their regrets from an estimator, and any estimator goes with any of them:
+
+| Estimator | What it does |
+|---|---|
+| `ExternalSampling()` | Tries all options at every decision of the learner. Little noise, but the cost multiplies with every decision |
+| `OutcomeSampling(0.6)` | Plays each game once. Cheap and noisy |
+| `OutcomeSampling(0.6, baseline)` | The same with a learned value (`TabularValue`, `NetworkValue`) that takes noise out and adds no bias |
+| `ValueSampling(value)` | Reads regrets off a learned value. Low noise, but only as right as the value |
+| `Rollout(share=0.2, horizon=50)` | Tries all options at a few decisions and plays on for a while. For long games |
+
+All of them are tested against exact regrets; those of `ValueSampling` are right up to the error of its value.
 
 ## Write a game
 
@@ -157,23 +181,35 @@ From then on it is used like a game written in Python. C++ games change their st
 
 ```python
 from pathlib import Path
-from game_lib.evaluator import BestResponseEvaluator, PayoffEvaluator
+from game_lib.evaluator import BestResponseEvaluator, PayoffEvaluator, ProgressEvaluator
 from game_lib.render import HtmlRenderer, record
 from game_lib.storage import RunFolder
 
-Trainer(
-    Nim(), [Role("both", [0, 1], cfr)],
-    evaluators=[PayoffEvaluator(1000)],
+nim = Nim()
+trainer = Trainer(
+    nim, [Role("both", [0, 1], cfr)],
+    evaluators=[
+        PayoffEvaluator(1000),
+        ProgressEvaluator([0, 1]),                   # newest policy against that of the last round
+        BestResponseEvaluator([lambda: PPO(          # what a newcomer could gain
+            nim.action_space, lambda: MLP(1, 3, 64), lambda: MLP(1, 1, 64), games=256
+        )], seats=[0], rounds=5),
+    ],
     folder=RunFolder("runs/nim", best="payoff_0"),   # config.json, metrics.jsonl, last.pt, best.pt
     on_round=[lambda t, metrics: print(t, metrics["payoff_0"])],
-).fit(6, resume=True)
+)
+trainer.fit(6, resume=True)
 
-frames = record(trainer.arena, agents, seed=0)
+frames = record(trainer.arena, trainer.agents(), seed=0)
 page = HtmlRenderer(lambda frame: f"<h1>{'|' * int(frame.state.sticks[0])}</h1>").show(frames)
 Path("runs/nim.html").write_text(page)
 ```
 
-If a game is too large for NashConv, `BestResponseEvaluator` trains a newcomer against the frozen others and reports how much more it earns. That is a lower bound.
+How far from equilibrium?
+
+- Small games: `NashConvEvaluator`. With more than two players, or payoffs that do not add up to zero, CFR need not find a Nash equilibrium; what shrinks is the distance of all rounds together from a coarse correlated equilibrium, `CCEEvaluator`.
+- Large games: `BestResponseEvaluator` trains newcomers against the frozen others and reports how much more the best one earns, for either kind of equilibrium (`play="average"` or `play="together"`). That is a lower bound.
+- `CrossPlayEvaluator` puts trained agents among others they never met, such as those of another run.
 
 ## Limits
 
@@ -181,5 +217,8 @@ If a game is too large for NashConv, `BestResponseEvaluator` trains a newcomer a
 - For games with large states, lower `Rollout(chunk=...)`; otherwise all branches are in memory at once.
 - Whether an option is allowed cannot depend on another choice made in the same step.
 - Regrets and NashConv of `GameTree` use the reward of the game, not the utility of a `Role`.
+- `CCEEvaluator` needs methods that keep the policy of every round: `DeepCFR` and its subclasses.
+- `DREAM`, `ESCHER` and the baselines describe a history by `simulator.privileged(state)`. By default that is what all players see; override it if a game hides something from everybody.
+- Not included: average-strategy sampling, magnetic mirror descent, PSRO, subgame solving.
 - Agents may have memory (`begin`, `memory`), but no recurrent network is included; the networks of `PPO` and `DeepCFR` see only the current observation.
 - States of C++ games live on the CPU. Games written in PyTorch can run on the GPU (`Trainer(..., device="cuda")`).
