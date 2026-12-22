@@ -114,7 +114,7 @@ def test_learned_best_response_finds_most_of_the_exact_gain():
     agents = [UniformAgent(SPACE)] * 2
     exact = tree.best_response(tree.uniform(), 0) - float(tree.values(tree.uniform())[0])
     evaluator = BestResponseEvaluator(
-        lambda: ppo(entropy=0.0, optimizer_fn=lambda p: torch.optim.Adam(p, 1e-2)),
+        [lambda: ppo(entropy=0.0, optimizer_fn=lambda p: torch.optim.Adam(p, 1e-2))],
         seats=[0], rounds=40, games=20_000,
     )
     found = evaluator.evaluate(Arena(GAME), agents, seed=0)
