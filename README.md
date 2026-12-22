@@ -219,6 +219,7 @@ How far from equilibrium?
 - Regrets and NashConv of `GameTree` use the reward of the game, not the utility of a `Role`.
 - `CCEEvaluator` needs methods that keep the policy of every round: `DeepCFR` and its subclasses.
 - `DREAM`, `ESCHER` and the baselines describe a history by `simulator.privileged(state)`. By default that is what all players see; override it if a game hides something from everybody.
+- Mean-field games are not supported: rewards and transitions cannot depend on the distribution of a population. Many seats that share one `Role` are the closest thing.
 - Not included: average-strategy sampling, magnetic mirror descent, PSRO, subgame solving.
 - Agents may have memory (`begin`, `memory`), but no recurrent network is included; the networks of `PPO` and `DeepCFR` see only the current observation.
 - States of C++ games live on the CPU. Games written in PyTorch can run on the GPU (`Trainer(..., device="cuda")`).

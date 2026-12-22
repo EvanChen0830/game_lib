@@ -222,7 +222,7 @@ A method is an estimator (how regrets are measured) and a memory (what is kept o
 | `DREAM` | the same, `OutcomeSampling` with `NetworkValue` | DREAM |
 | `ESCHER` | the same, `ValueSampling` with `NetworkValue` | ESCHER |
 | `DeepDiscountedCFRPlus` | network that learns from its last version | VR-DeepDCFR+, VR-DeepPDCFR+ (`predictive=True`) |
-| `OnlineMirrorDescent` | as `DeepCFR`, softmax instead of regret matching | Deep OMD |
+| `OnlineMirrorDescent` | as `DeepCFR`, softmax instead of regret matching | OMD, fitted to measured regrets; not the deep version of Lauriere et al. 2022, which learns from transitions |
 
 - Variants differ only in `accumulate`, `weight` and `preview` (`formulas.py`): `MonteCarloCFR(space, estimator, **formulas.linear())`.
 - A baseline must never have seen the games it is applied to.

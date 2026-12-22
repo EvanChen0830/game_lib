@@ -12,7 +12,8 @@ class OnlineMirrorDescent(DeepCFR):
     """Softmax of the sum of all rounds' regrets instead of regret matching.
 
     Everything else is ``DeepCFR``. The newest policy is the result; there is no
-    average (the usual learner for mean-field games, Lauriere et al. 2022).
+    average. The rule is that of Lauriere et al. (2022, section 2.3), who use it for
+    mean-field games; their deep version learns from transitions instead.
 
     Args:
         temperature: Larger changes more slowly and stays more random.
