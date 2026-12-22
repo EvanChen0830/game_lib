@@ -1,41 +1,41 @@
 # game_lib
 
-一個環境介面，同時給 CFR 和 multi-agent RL 用。任何多人賽局都可以；規則可以用 PyTorch 或 C++ 寫，訓練、評估、畫圖都在 Python。
+One environment interface for counterfactual regret minimisation (CFR) and multi-agent reinforcement learning. It works for any multi-player game. Rules can be written in PyTorch or C++; training, evaluation and rendering are in Python.
 
 ```bash
 uv sync
-uv run python examples/kuhn_cfr.py       # 精確解 Kuhn poker，含一個用 lambda 寫的 CFR 變體
-uv run python examples/fishery.py        # CFR 和 PPO 在公共漁場一起學，換一行效用，輸出網頁
-uv run python examples/league.py         # 對手聯盟、學習順序、評估、checkpoint
+uv run python examples/kuhn_cfr.py       # solves Kuhn poker exactly, also with a CFR variant made of lambdas
+uv run python examples/fishery.py        # CFR and PPO learn in one shared fishery; one lambda changes what they want
+uv run python examples/league.py         # a league of opponents, a schedule, evaluation, checkpoints
 uv run pytest
 ```
 
-## 為什麼 CFR 和 RL 可以共用
+## Why CFR and RL can share it
 
-- **狀態是資料，不是物件。** `simulator.step(state, action)` 回傳新狀態，模擬器本身不記任何一局。CFR 要「回到同一個決策，把每個動作都試一次」，就是 `state[rows]`；RL 則一直往下走。
-- **亂數跟著局走。** 每個亂數只由 `(seed, clock, 用途, 位置)` 決定，所以同一決策的各個分支遇到同樣的運氣，差異只來自動作。C++ 產生的數字和 Python 相同。
-- **學習規則只有兩步：** `collect`（玩並測量）和 `update`（學）。CFR 與 PPO 只差在這兩步裡面，所以能在同一場賽局裡同時學。
+- **A state is data, not an object.** `simulator.step(state, action)` returns a new state; the simulator itself remembers no game. CFR has to return to a decision and try every action there, which is `state[rows]`. RL simply keeps stepping.
+- **Random numbers belong to the game.** Each one depends only on `(seed, clock, purpose, position)`, so all branches of a decision meet the same luck and differ only by the action. C++ produces the same numbers as Python.
+- **A learning rule has two steps:** `collect` (play and measure) and `update` (learn). CFR and PPO differ only inside these two, so both can learn in the same game at the same time.
 
-## 結構
+## Structure
 
-| 資料夾 | 內容 | 要改時繼承 |
+| Folder | Contents | Subclass this to change it |
 |---|---|---|
-| `core/` | 所有介面、`State`、`Discrete`/`Box`、`Arena`（讓 agent 玩） | |
-| `simulator/` | `KuhnPoker` `LeducPoker` `OneShotGame` `Pursuit` `Fishery` `NativeSimulator`（C++） | `BaseSimulator`、`BaseTreeSimulator` |
+| `core/` | All interfaces, `State`, `Discrete`/`Box`, `Arena` (lets agents play) | |
+| `simulator/` | `KuhnPoker` `LeducPoker` `OneShotGame` `Pursuit` `Fishery` `NativeSimulator` (C++) | `BaseSimulator`, `BaseTreeSimulator` |
 | `model/` | `MLP` `EventPoolModel` | `BaseModel` |
 | `agent/` | `RuleAgent` `UniformAgent` `NetworkAgent` `TabularAgent` `MixtureAgent` `ExploringAgent` | `BaseAgent` |
-| `cfr/` | `TabularCFR` `CFRPlus` `LinearCFR` `DiscountedCFR` `PredictiveCFRPlus` `DeepCFR` `OnlineMirrorDescent`；`GameTree`；`ExternalSampling` `Rollout` | `BaseMethod`、`BaseEstimator` |
+| `cfr/` | `TabularCFR` `CFRPlus` `LinearCFR` `DiscountedCFR` `PredictiveCFRPlus` `DeepCFR` `OnlineMirrorDescent`; `GameTree`; `ExternalSampling` `Rollout` | `BaseMethod`, `BaseEstimator` |
 | `marl/` | `PPO` `MAPPO` | `BaseMethod` |
 | `trainer/` | `Trainer` `Role` `Frozen` `LeagueTrainer` | `BaseTrainer` |
-| `storage/` | `AppendStorage` `RingStorage` `ReservoirStorage`；`RunFolder`（設定、log、checkpoint） | `BaseStorage` |
+| `storage/` | `AppendStorage` `RingStorage` `ReservoirStorage`; `RunFolder` (config, log, checkpoints) | `BaseStorage` |
 | `evaluator/` | `PayoffEvaluator` `NashConvEvaluator` `BestResponseEvaluator` | `BaseEvaluator` |
 | `render/` | `record` `TextRenderer` `HtmlRenderer` | `BaseRenderer` |
 
-張量的形狀到處一樣：`N` 局、`P` 個座位。觀察 `[N, P, D]`、動作 `[N, P, dims]`、報酬 `[N, P]`。
+Tensors have the same shapes everywhere, for `N` games and `P` seats: observations `[N, P, D]`, actions `[N, P, dims]`, rewards `[N, P]`.
 
-## 寫一個賽局
+## Write a game
 
-四個方法：發牌、走一步、看到什麼、結束沒。
+Four methods: deal, play a step, what is seen, and whether it is over.
 
 ```python
 import torch
@@ -43,14 +43,14 @@ from game_lib.core import BaseSimulator, Discrete, State
 
 
 class Nim(BaseSimulator):
-    """兩人輪流拿 1 到 3 根，拿到最後一根的贏。"""
+    """Two players take 1 to 3 sticks in turn; whoever takes the last one wins."""
 
     num_players = 2
     action_space = Discrete(3)
     observation_size = 1
 
     def initial(self, draw):
-        sticks = 5 + (draw(1)[:, 0] * 10).long()          # draw(k) 是 [N, k] 個 0 到 1 的亂數
+        sticks = 5 + (draw(1)[:, 0] * 10).long()          # draw(k): [N, k] numbers in [0, 1)
         return State(sticks=sticks, turn=torch.zeros_like(sticks))
 
     def transition(self, state, action, draw):
@@ -67,20 +67,20 @@ class Nim(BaseSimulator):
     def done(self, state):
         return state.sticks == 0
 
-    # 以下兩個不需要就不用寫
-    def active(self, state):                              # 輪到誰；預設所有人同時
+    # Optional: leave these two out if every seat moves at once and may do anything.
+    def active(self, state):                              # whose turn it is
         return state.turn[:, None] == torch.arange(2, device=state.device)
 
-    def legal(self, state):                               # 哪些選項可用；預設全部
+    def legal(self, state):                               # which options are allowed
         options = torch.arange(1, 4, device=state.device)
         return (options <= state.sticks[:, None])[:, None].expand(-1, 2, -1)
 ```
 
-- 一次報酬的賽局一行就好：`OneShotGame(2, Discrete(3), lambda action: ...)`。
-- 同時做多個選擇（例如移動和發訊號）：`Discrete(move=5, signal=3)`，每個各自學。連續動作：`Box(low, high)`（只給 RL）。
-- 運氣能列舉的小賽局改繼承 `BaseTreeSimulator`，就能用 `GameTree` 求精確解和 NashConv。
+- A game with a single simultaneous move is one line: `OneShotGame(2, Discrete(3), lambda action: ...)`.
+- Several choices at once, such as moving and signalling: `Discrete(move=5, signal=3)`; each is learned on its own. Continuous actions: `Box(low, high)` (RL only).
+- For a small game whose luck can be listed, subclass `BaseTreeSimulator`; `GameTree` then gives exact solutions and NashConv.
 
-## 讓不同的人用不同方法學
+## Let players learn by different methods
 
 ```python
 from game_lib.cfr import DeepCFR, Rollout
@@ -101,14 +101,14 @@ trainer = Trainer(
     schedule=lambda t: ["cfr", "ppo"] if t % 2 else ["ppo"],
 )
 trainer.fit(4)
-agents = trainer.agents()   # CFR 給平均策略，PPO 給最新策略
+agents = trainer.agents()   # the average policy of CFR, the newest policy of PPO
 ```
 
-效用屬於 `Role`，不屬於賽局：`(reward, before, after) -> [N, P]`，`before` 和 `after` 是走這一步前後的狀態。
+Utility belongs to a `Role`, not to the game: `(reward, before, after) -> [N, P]`, where `before` and `after` are the states around the step.
 
-## 用 lambda 還是用繼承
+## Lambda or subclass
 
-小規則傳 lambda，要改行為就繼承。`Trainer` 的 `schedule` 和 `opponent` 兩種都行。
+Pass a lambda for a small rule, subclass to change behaviour. `schedule` and `opponent` of `Trainer` accept both.
 
 ```python
 from game_lib.agent import RuleAgent
@@ -118,42 +118,42 @@ from game_lib.simulator import KuhnPoker
 tree = GameTree(KuhnPoker())
 mine = TabularCFR(
     tree,
-    accumulate=lambda total, new, t: (total + new).clamp(min=0),  # 遺憾怎麼累加
-    weight=lambda t: t**2,                                        # 平均策略裡每輪的權重
+    accumulate=lambda total, new, t: (total + new).clamp(min=0),  # how regrets add up
+    weight=lambda t: t**2,                                        # weight of a round in the average policy
 )
 always_first = RuleAgent(lambda observation, legal: torch.eye(3)[torch.zeros(len(legal)).long()])
 
 
 class Softmax(DeepCFR):
-    """換掉「遺憾 → 策略」那一步，其他照舊。"""
+    """Replaces how regrets become a policy, and nothing else."""
 
     def head(self, version):
         return lambda outputs, legal: self.space.distribution(outputs * version, legal)
 
 
-class PunishTheLeader(Trainer):
-    """學的時候，對手固定是訓練好的平均策略。"""
+class AgainstTheAverage(Trainer):
+    """While one role learns, the others play their average policy."""
 
     def opponent(self, learner, role):
         return role.method.result()
 ```
 
-自己的學習方法繼承 `BaseMethod`：`collect`、`update`、`acting`，加上存取狀態的兩個方法。
+For a learning rule of your own, subclass `BaseMethod`: `collect`, `update`, `acting`, and the two methods that save and restore it.
 
-## 用 C++ 寫規則
+## Write the rules in C++
 
-寫一個純資料的 struct，最後加 `GAME_LIB_EXPORT(MyGame)`。完整的例子是 `game_lib/native/kuhn.cpp`（約 40 行），要實作哪些函數寫在 `game_lib/native/game.hpp` 開頭。
+Write a plain-data struct and end the file with `GAME_LIB_EXPORT(MyGame)`. `game_lib/native/kuhn.cpp` is a complete example of about 40 lines; the top of `game_lib/native/game.hpp` lists the functions to implement.
 
 ```python
 from game_lib.simulator import NativeSimulator
 from game_lib.simulator.native import HEADERS
 
-game = NativeSimulator(HEADERS / "kuhn.cpp")   # 自動編譯；程式沒變就用快取
+game = NativeSimulator(HEADERS / "kuhn.cpp")   # compiled on first use, then cached
 ```
 
-之後和 Python 寫的賽局完全一樣用。C++ 的賽局在原地更新（`in_place = True`），只有還需要舊狀態時才複製。
+From then on it is used like a game written in Python. C++ games change their state in place (`in_place = True`) and are copied only while the old state is still needed.
 
-## 測量、存檔、看一局
+## Measure, save, look at a game
 
 ```python
 from pathlib import Path
@@ -173,13 +173,13 @@ page = HtmlRenderer(lambda frame: f"<h1>{'|' * int(frame.state.sticks[0])}</h1>"
 Path("runs/nim.html").write_text(page)
 ```
 
-賽局太大、算不了 NashConv 時，`BestResponseEvaluator` 會另外訓練一個對手，看能多賺多少；這是下界。
+If a game is too large for NashConv, `BestResponseEvaluator` trains a newcomer against the frozen others and reports how much more it earns. That is a lower bound.
 
-## 目前的限制
+## Limits
 
-- 每一步都會回到 Python。規則寫成 C++ 可以加快規則本身，但局數少、步數多的賽局仍會慢；真的需要時，寫一個 `BaseEstimator`，在 C++ 裡做完整段分支。
-- 狀態很大的賽局要把 `Rollout(chunk=...)` 調小，否則所有分支會同時佔用記憶體。
-- 一個選擇的合法性不能依賴同一步的另一個選擇。
-- `GameTree` 的遺憾和 NashConv 用賽局本身的報酬，不看 `Role` 的效用。
-- agent 可以有記憶（`begin`、`memory`），但沒有附循環網路；`PPO` 和 `DeepCFR` 訓練的網路只看當下的觀察。
-- C++ 的賽局狀態在 CPU 上；PyTorch 寫的賽局可以整個放 GPU（`Trainer(..., device="cuda")`）。
+- Every step returns to Python. Rules in C++ make the rules faster, but few games with many steps stay slow. If that matters, write a `BaseEstimator` that plays whole branches in C++.
+- For games with large states, lower `Rollout(chunk=...)`; otherwise all branches are in memory at once.
+- Whether an option is allowed cannot depend on another choice made in the same step.
+- Regrets and NashConv of `GameTree` use the reward of the game, not the utility of a `Role`.
+- Agents may have memory (`begin`, `memory`), but no recurrent network is included; the networks of `PPO` and `DeepCFR` see only the current observation.
+- States of C++ games live on the CPU. Games written in PyTorch can run on the GPU (`Trainer(..., device="cuda")`).
