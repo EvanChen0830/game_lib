@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recorded game</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; }
+  #picture { min-height: 200px; }
+  #picture svg { max-width: 100%; height: auto; }
+  #controls { display: flex; gap: 8px; align-items: center; margin: 16px 0; }
+  #slider { flex: 1; }
+  button { font: inherit; padding: 4px 12px; }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--line); }
+</style>
+<div id="picture"></div>
+<div id="controls">
+  <button id="play">Play</button>
+  <button id="back" aria-label="One step back">&minus;</button>
+  <button id="next" aria-label="One step on">+</button>
+  <input id="slider" type="range" min="0" value="0" aria-label="Step">
+  <span id="step"></span>
+</div>
+<table><thead><tr><th>Seat</th><th>This step</th><th>So far</th></tr></thead><tbody id="seats"></tbody></table>
+<script>
+const moments = /*MOMENTS*/[];
+const get = id => document.getElementById(id);
+let now = 0, timer = null;
+get("slider").max = moments.length - 1;
+function show(step) {
+  now = Math.max(0, Math.min(moments.length - 1, step));
+  const moment = moments[now];
+  get("picture").innerHTML = moment.picture;
+  get("slider").value = now;
+  get("step").textContent = `${now} / ${moments.length - 1}`;
+  get("seats").innerHTML = moment.total.map((total, seat) =>
+    `<tr><td>${seat}</td><td>${moment.reward[seat]}</td><td>${total}</td></tr>`).join("");
+}
+function stop() { clearInterval(timer); timer = null; get("play").textContent = "Play"; }
+get("play").onclick = () => {
+  if (timer) return stop();
+  if (now === moments.length - 1) show(0);
+  get("play").textContent = "Pause";
+  timer = setInterval(() => now === moments.length - 1 ? stop() : show(now + 1), 500);
+};
+get("back").onclick = () => { stop(); show(now - 1); };
+get("next").onclick = () => { stop(); show(now + 1); };
+get("slider").oninput = event => { stop(); show(+event.target.value); };
+show(0);
+</script>
+</html>
